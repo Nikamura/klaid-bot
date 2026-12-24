@@ -5,6 +5,7 @@ import { InputFile, InputMediaBuilder } from "grammy";
 import type { Message } from "grammy/types";
 import { discoverUrls } from "./discover-urls.js";
 import { downloadGallery, GalleryDownloadError } from "./download-gallery.js";
+import { burnSubtitles } from "./subtitles.js";
 import type { BotContext } from "./types/bot-context.js";
 import { config } from "./utils/config.js";
 import { limitConcurrency } from "./utils/limit-concurrency.js";
@@ -15,9 +16,11 @@ const DEFAULT_DOWNLOAD_ERROR_MESSAGE =
 const MAX_VIDEO_BYTES = config.KLAID_MAX_FILE_SIZE_MB * 1024 * 1024;
 /** Stops a stuck download, which would otherwise hold one of the download slots forever. */
 const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
-const SUBTITLES_TIMEOUT_MS = 10 * 60_000;
+const MAX_SUBTITLES_DURATION_S = 10 * 60;
 const TELEGRAM_MAX_ALBUM_SIZE = 10;
 const VIDEO_META_TEMPLATE = "%(.{title,fulltitle,thumbnail,duration,uploader,channel})j";
+/** Which English subtitles there are, and the language spoken in the video. */
+const SUBTITLES_TEMPLATE = "%(subtitles.en&written|)s,%(automatic_captions.en&automatic|)s,%(language|)s";
 /** A link to a video in a playlist means that video, and a live stream never ends. */
 const SINGLE_VIDEO_ARGS = ["--no-playlist", "--playlist-items", "1", "--match-filters", "!is_live"];
 const limitDownloads = limitConcurrency(config.KLAID_MAX_CONCURRENT_DOWNLOADS);
@@ -96,9 +99,6 @@ export function buildYtDlpDownloadArgs(downloadDir: string, fileName: string, vi
     "vcodec:h264",
     "--merge-output-format",
     "mp4",
-    ...(config.KLAID_BURN_SUBTITLES
-      ? ["--write-subs", "--write-auto-subs", "--sub-lang", "en", "--convert-subs", "srt"]
-      : []),
     "--embed-thumbnail",
     // Keep the thumbnail next to the video as well, so it can be uploaded as the Telegram cover.
     "--write-thumbnail",
@@ -113,6 +113,7 @@ export function buildYtDlpDownloadArgs(downloadDir: string, fileName: string, vi
     // Prints the title and uploader once the file is ready, which saves a second request to the site.
     "--print",
     `after_move:${VIDEO_META_TEMPLATE}`,
+    ...(config.KLAID_BURN_SUBTITLES ? ["--print", `after_move:${SUBTITLES_TEMPLATE}`] : []),
     videoUrl,
   ];
 }
@@ -201,49 +202,6 @@ function cleanupSubtitleFiles(downloadDir: string, fileName: string): void {
   }
 }
 
-function escapeSubtitlePath(filePath: string): string {
-  return filePath.replace(/([:\\[\]'])/g, "\\$1");
-}
-
-async function burnSubtitles(videoPath: string, subtitlePath: string): Promise<string> {
-  const outputPath = videoPath.replace(/\.mp4$/, ".subs.mp4");
-  const escapedSubPath = escapeSubtitlePath(subtitlePath);
-
-  await new Promise<void>((resolve, reject) => {
-    execFile(
-      "ffmpeg",
-      [
-        "-i",
-        videoPath,
-        "-vf",
-        `subtitles=${escapedSubPath}:force_style='FontSize=24,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1'`,
-        "-c:v",
-        "libx264",
-        "-preset",
-        "fast",
-        "-crf",
-        "23",
-        "-c:a",
-        "copy",
-        "-movflags",
-        "+faststart",
-        "-y",
-        outputPath,
-      ],
-      { timeout: SUBTITLES_TIMEOUT_MS },
-      (error) => {
-        if (error) {
-          reject(error);
-          return;
-        }
-        resolve();
-      },
-    );
-  });
-
-  return outputPath;
-}
-
 interface DownloadedFile {
   videoPath: string;
   meta: VideoMeta | null;
@@ -252,12 +210,15 @@ interface DownloadedFile {
 async function downloadVideo(fileName: string, videoUrl: string): Promise<DownloadedFile> {
   const downloadDir = config.KLAID_DOWNLOAD_DIR;
   let meta: VideoMeta | null;
+  let subtitlesFlag: string | null;
 
   try {
     const stdout = await runYtDlp(videoUrl, buildYtDlpDownloadArgs(downloadDir, fileName, videoUrl), {
       timeout: DOWNLOAD_TIMEOUT_MS,
     });
-    meta = parseVideoMeta(stdout);
+    const [metaLine, subtitlesLine = ""] = stdout.split("\n");
+    meta = parseVideoMeta(metaLine);
+    subtitlesFlag = chooseSubtitles(subtitlesLine);
   } catch (error) {
     cleanupDownloadFiles(downloadDir, fileName);
     if (error instanceof VideoDownloadError && error.message.includes("Requested format is not available")) {
@@ -275,28 +236,54 @@ async function downloadVideo(fileName: string, videoUrl: string): Promise<Downlo
     throw new VideoDownloadError(videoUrl, "Video file too large or unavailable", TOO_LARGE_MESSAGE);
   }
 
-  const subtitlePath = findSubtitleFile(downloadDir, fileName);
-
-  if (!subtitlePath) {
+  try {
+    const burnedVideoPath = subtitlesFlag && (await addSubtitles(fileName, videoPath, videoUrl, subtitlesFlag));
+    return { videoPath: burnedVideoPath || videoPath, meta };
+  } finally {
     cleanupSubtitleFiles(downloadDir, fileName);
-    return { videoPath, meta };
   }
+}
+
+/**
+ * Picks the yt-dlp option for the English subtitles worth showing. Automatic ones are only used for English speech:
+ * YouTube also offers machine translations of every other language.
+ */
+function chooseSubtitles(line: string): string | null {
+  const [written, automatic, language] = line.trim().split(",");
+  if (written) return "--write-subs";
+  return automatic && (!language || language.startsWith("en")) ? "--write-auto-subs" : null;
+}
+
+/** Returns the path of the video with subtitles, which replaces the original, or null if the original stays. */
+async function addSubtitles(
+  fileName: string,
+  videoPath: string,
+  videoUrl: string,
+  subtitlesFlag: string,
+): Promise<string | null> {
+  const { width = 0, height = 0, duration = 0 } = await probeVideo(videoPath);
+  // Portrait clips usually have the author's own captions, and long videos take too long to re-encode.
+  if (width < height || duration > MAX_SUBTITLES_DURATION_S) return null;
 
   try {
-    const burnedVideoPath = await burnSubtitles(videoPath, subtitlePath);
+    // Separate from the video, because yt-dlp gives up on the whole download when a site refuses the subtitles.
+    const output = `${config.KLAID_DOWNLOAD_DIR}/${fileName}.%(ext)s`;
+    const format = ["--sub-langs", "en", "--convert-subs", "srt"];
+    await runYtDlp(
+      videoUrl,
+      [...SINGLE_VIDEO_ARGS, "--skip-download", subtitlesFlag, ...format, "-o", output, videoUrl],
+      { timeout: 60_000 },
+    );
+    const subtitlePath = findSubtitleFile(config.KLAID_DOWNLOAD_DIR, fileName);
+    const burnedVideoPath = subtitlePath && (await burnSubtitles(videoPath, subtitlePath));
+    if (!burnedVideoPath) return null;
     if (statSync(burnedVideoPath).size >= MAX_VIDEO_BYTES) throw new Error("Video with subtitles is too large");
     unlinkSync(videoPath);
-    cleanupSubtitleFiles(downloadDir, fileName);
-    return { videoPath: burnedVideoPath, meta };
+    return burnedVideoPath;
   } catch {
-    // ffmpeg failed or its output is too large — fall back to video without subs
-    try {
-      unlinkSync(videoPath.replace(/\.mp4$/, ".subs.mp4"));
-    } catch {
-      // may not exist
-    }
-    cleanupSubtitleFiles(downloadDir, fileName);
-    return { videoPath, meta };
+    // The site refused, ffmpeg failed or its output is too large — fall back to video without subs
+    rmSync(videoPath.replace(/\.mp4$/, ".subs.mp4"), { force: true });
+    return null;
   }
 }
 

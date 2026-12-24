@@ -55,7 +55,7 @@ or
 1. Send a command **/dl** (or **/download**) [URL] [URL] or a message with whitelisted domains.
 1. Receive the video or gallery!
 1. **optional** Set `KLAID_STORAGE_CHAT_ID` to a private channel or group the bot can post in. Inline downloads are uploaded there briefly, so inline mode also works for people who never started the bot.
-1. **optional** Set `KLAID_BURN_SUBTITLES=true` to draw English subtitles, including automatic ones, into videos that have them. This re-encodes the video, which can take longer than the download.
+1. **optional** Set `KLAID_BURN_SUBTITLES=true` to draw English subtitles into landscape videos of up to 10 minutes. Automatic captions are used for English speech only, never machine translations. This re-encodes the video, which can take longer than the download.
 1. **optional** Make Bot user an _admin_ in your group chat for request message cleanup and for download status and failure notices that only the person who posted the link can see.
 
 ## Videos larger than 50 MB 📦
