@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { InputFile, InputMediaBuilder } from "grammy";
 import type { Message } from "grammy/types";
@@ -6,11 +7,13 @@ import { discoverUrls } from "./discover-urls.js";
 import { downloadGallery, GalleryDownloadError } from "./download-gallery.js";
 import type { BotContext } from "./types/bot-context.js";
 import { config } from "./utils/config.js";
+import { limitConcurrency } from "./utils/limit-concurrency.js";
 import type { logger as globalLogger } from "./utils/logger.js";
 
 const DEFAULT_DOWNLOAD_ERROR_MESSAGE =
   "The source site rejected the download request, or the media is private or unavailable. Please try again later.";
 const MAX_VIDEO_BYTES = config.KLAID_MAX_FILE_SIZE_MB * 1024 * 1024;
+const limitDownloads = limitConcurrency(config.KLAID_MAX_CONCURRENT_DOWNLOADS);
 const TOO_LARGE_MESSAGE = `The video is unavailable or exceeds the ${config.KLAID_MAX_FILE_SIZE_MB} MB download limit.`;
 
 /**
@@ -400,13 +403,25 @@ export interface GalleryDownload {
 
 export type MediaDownload = VideoDownload | GalleryDownload;
 
+/** Downloads one link, waiting first if too many downloads are already running. */
 export async function downloadMedia(
   logger: typeof globalLogger,
   url: string,
   index: number,
-  metaPromise: Promise<VideoMeta | null> = fetchVideoMeta(url).catch(() => null),
+  metaPromise?: Promise<VideoMeta | null>,
 ): Promise<MediaDownload> {
-  const fileName = `${Date.now()}-${index}`;
+  return await limitDownloads(() =>
+    downloadMediaNow(logger, url, index, metaPromise ?? fetchVideoMeta(url).catch(() => null)),
+  );
+}
+
+async function downloadMediaNow(
+  logger: typeof globalLogger,
+  url: string,
+  index: number,
+  metaPromise: Promise<VideoMeta | null>,
+): Promise<MediaDownload> {
+  const fileName = `${Date.now()}-${index}-${randomUUID()}`;
 
   try {
     logger.debug("Trying video download", { url });
@@ -451,7 +466,7 @@ export async function downloadVideos(logger: typeof globalLogger, urls: string[]
   return await Promise.all(
     urls.map(async (url, index) => {
       logger.debug("Downloading video", { url });
-      const fileName = `${Date.now()}-${index}`;
+      const fileName = `${Date.now()}-${index}-${randomUUID()}`;
       const videoPath = await dowloadVideo(fileName, url);
       rmSync(`${config.KLAID_DOWNLOAD_DIR}/${fileName}.jpg`, { force: true });
       return { videoPath };
@@ -533,8 +548,9 @@ export async function downloadMediaFromMessage(
   let caption: string | null = null;
   const statusText = (status: string) =>
     [status, caption?.slice(0, 4096 - status.length - 2)].filter(Boolean).join("\n\n");
+  // Once the author's message is deleted, the notice shows the preview instead.
+  const linkPreview = () => (caption ? { url: urls[0] } : { is_disabled: true });
   const noticeOptions = {
-    link_preview_options: { is_disabled: true },
     disable_notification: true,
     message_thread_id: message.message_thread_id,
   };
@@ -544,6 +560,7 @@ export async function downloadMediaFromMessage(
     try {
       const sent = await ctx.reply(statusText(status), {
         ...noticeOptions,
+        link_preview_options: linkPreview(),
         ephemeral_message_parameters: { receiver_user_id: ephemeralReceiverId },
       });
       if (sent.ephemeral_message_id === undefined) {
@@ -569,7 +586,7 @@ export async function downloadMediaFromMessage(
     if (ephemeralReceiverId !== undefined && statusMessageId !== undefined) {
       try {
         await ctx.api.editEphemeralMessageText(chatId, ephemeralReceiverId, statusMessageId, statusText(status), {
-          link_preview_options: { is_disabled: true },
+          link_preview_options: linkPreview(),
         });
         return;
       } catch (err) {
@@ -581,6 +598,7 @@ export async function downloadMediaFromMessage(
     try {
       await ctx.reply(statusText(status), {
         ...noticeOptions,
+        link_preview_options: linkPreview(),
         reply_parameters: { message_id: message.message_id, allow_sending_without_reply: true },
       });
     } catch (err) {

@@ -72,11 +72,13 @@ export async function handleChosenInlineResult(ctx: BotContext) {
   // Inline messages cannot take uploads, so the file goes to another chat first to obtain a file_id. Without a
   // storage chat that is the user's private chat, which only works once they have started the bot.
   const uploadChatId = config.KLAID_STORAGE_CHAT_ID ?? userId;
+  // Keep the source's preview on every edit, so the message still shows what was shared if the download fails.
+  const linkPreview = { url };
   const showFailure = async (html: string, keyboard?: InlineKeyboard) => {
     try {
       await ctx.api.editMessageTextInline(inlineMessageId, html, {
         parse_mode: "HTML",
-        link_preview_options: { is_disabled: true },
+        link_preview_options: linkPreview,
         reply_markup: keyboard ?? { inline_keyboard: [] },
       });
     } catch {
@@ -101,7 +103,7 @@ export async function handleChosenInlineResult(ctx: BotContext) {
           `\u23F3 Downloading media...\n${formatVideoCaption(null, meta, url)}`,
           {
             parse_mode: "HTML",
-            link_preview_options: { is_disabled: true },
+            link_preview_options: linkPreview,
             reply_markup: new InlineKeyboard().text("\u23F3 Downloading...", "noop"),
           },
         );

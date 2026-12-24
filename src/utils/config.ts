@@ -13,6 +13,7 @@ interface ConfigSchema {
   KLAID_AUTO_DL_DELETE_MESSAGE: boolean;
   KLAID_TELEGRAM_API_ROOT: string;
   KLAID_MAX_FILE_SIZE_MB: number;
+  KLAID_MAX_CONCURRENT_DOWNLOADS: number;
   KLAID_TIKTOK_YT_DLP: string;
   KLAID_STORAGE_CHAT_ID: number | undefined;
 }
@@ -45,6 +46,7 @@ class Config {
         process.env.KLAID_MAX_FILE_SIZE_MB,
         process.env.KLAID_TELEGRAM_API_ROOT ? LOCAL_MAX_FILE_SIZE_MB : CLOUD_MAX_FILE_SIZE_MB,
       ),
+      KLAID_MAX_CONCURRENT_DOWNLOADS: this.parseConcurrency(process.env.KLAID_MAX_CONCURRENT_DOWNLOADS),
       KLAID_TIKTOK_YT_DLP: process.env.KLAID_TIKTOK_YT_DLP || "yt-dlp",
       KLAID_STORAGE_CHAT_ID: this.parseIntegerValue(process.env.KLAID_STORAGE_CHAT_ID),
     };
@@ -82,6 +84,15 @@ class Config {
             : ""
         }.`,
       );
+    }
+    return parsed;
+  }
+
+  private parseConcurrency(value: string | undefined): number {
+    if (!value) return 4;
+    const parsed = Number(value);
+    if (!Number.isSafeInteger(parsed) || parsed < 1) {
+      throw new Error(`Invalid KLAID_MAX_CONCURRENT_DOWNLOADS: ${value}. Use a whole number of at least 1.`);
     }
     return parsed;
   }

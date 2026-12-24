@@ -165,6 +165,24 @@ describe("config", () => {
     }
   });
 
+  describe("KLAID_MAX_CONCURRENT_DOWNLOADS", () => {
+    it("should default to 4 and accept another number", async () => {
+      process.env.KLAID_MAX_CONCURRENT_DOWNLOADS = "";
+      assert.strictEqual((await importConfig()).KLAID_MAX_CONCURRENT_DOWNLOADS, 4);
+      importCounter++;
+      process.env.KLAID_MAX_CONCURRENT_DOWNLOADS = "1";
+      assert.strictEqual((await importConfig()).KLAID_MAX_CONCURRENT_DOWNLOADS, 1);
+    });
+
+    it("should reject zero and non-numbers", async () => {
+      for (const value of ["0", "many"]) {
+        importCounter++;
+        process.env.KLAID_MAX_CONCURRENT_DOWNLOADS = value;
+        await assert.rejects(importConfig, /Invalid KLAID_MAX_CONCURRENT_DOWNLOADS/);
+      }
+    });
+  });
+
   describe("default values", () => {
     it("should use default KLAID_LOG_LEVEL of 'info'", async () => {
       process.env.KLAID_LOG_LEVEL = undefined;

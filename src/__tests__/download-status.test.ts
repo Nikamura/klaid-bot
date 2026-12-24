@@ -148,6 +148,7 @@ it("tells only the author about a failed download and keeps their message", asyn
   assert.equal(reply.mock.callCount(), 1);
   assert.deepEqual(edits[0].slice(0, 3), [456, 789, 999]);
   assert.match(String(edits[0][3]), /^Couldn't download media/);
+  assert.deepEqual(edits[0][4], { link_preview_options: { is_disabled: true } });
   assert.doesNotMatch(String(edits[0][3]), /@testuser/);
 });
 
@@ -159,6 +160,7 @@ it("reports an upload failure with the deleted link and still removes downloaded
   await run();
   assert.match(String(edits[0][3]), /Couldn't send all media/);
   assert.match(String(edits[0][3]), /@testuser: https:\/\/example.com\/video/);
+  assert.deepEqual(edits[0][4], { link_preview_options: { url: "https://example.com/video" } });
   assert.equal(events.includes("public"), false);
   assert.deepEqual(deletions, []);
   assert.deepEqual(readdirSync(downloadDir), []);

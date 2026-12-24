@@ -48,6 +48,7 @@ pnpm tsx --test src/__tests__/bot.test.ts
 - Biome for linting/formatting (120 char line width, spaces for indentation)
 - Winston for logging with child loggers per message
 - In groups the download status and failure notices are ephemeral messages (only the link's author sees them); this needs the bot to be a chat admin, otherwise failures fall back to a public reply
+- Download handlers run in the background (`inBackground` in `src/bot.ts`), so they must not rely on `bot.catch`; on SIGTERM the bot stops taking updates and exits once running downloads are delivered
 - The author's message is deleted only after the download succeeds; media is sent with the yt-dlp thumbnail as `cover`
 
 ## Environment Variables
@@ -59,6 +60,7 @@ pnpm tsx --test src/__tests__/bot.test.ts
 - `KLAID_AUTO_DL_DELETE_MESSAGE` - whether to delete original message after download (default: true)
 - `KLAID_TELEGRAM_API_ROOT` - optional custom Telegram API server
 - `KLAID_MAX_FILE_SIZE_MB` - largest video to send (default: 50, which is also the most Telegram's own server accepts); up to 2000 with `KLAID_TELEGRAM_API_ROOT` set
+- `KLAID_MAX_CONCURRENT_DOWNLOADS` - how many downloads run at once (default: 4); the rest wait their turn
 - `KLAID_STORAGE_CHAT_ID` - optional chat the bot can post in; inline downloads are uploaded there to get a file_id instead of to the user's private chat
 
 ## Docker

@@ -121,6 +121,16 @@ it("shows a plain failure message without downloader output", async (t) => {
   assert.doesNotMatch(text, /yt-dlp|<html>/);
 });
 
+it("keeps the link preview while downloading and after a failure", async (t) => {
+  const { run, textEdits } = await setup(t, "blocked");
+  await run();
+  assert.match(String(textEdits[0][1]), /Downloading media/);
+  assert.match(String(textEdits.at(-1)?.[1]), /press Start/);
+  for (const [, , options] of textEdits) {
+    assert.deepEqual((options as { link_preview_options: unknown }).link_preview_options, { url });
+  }
+});
+
 it("asks the user to start the bot when it cannot message them", async (t) => {
   const { run, textEdits } = await setup(t, "blocked");
   await run();

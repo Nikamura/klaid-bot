@@ -13,6 +13,7 @@ Telegram bot written in Node.js for downloading videos and image galleries from 
 - Automatic detection — tries video first, falls back to gallery.
 - Whitelisting domains for automatic downloading in groups.
 - Multiple media downloads from single message.
+- Several downloads at once (`KLAID_MAX_CONCURRENT_DOWNLOADS`, 4 by default). On shutdown the bot finishes running downloads first, so give it time, for example `stop_grace_period: 2m` in Docker Compose.
 
 ## Installation 🛠️
 
@@ -81,6 +82,7 @@ Telegram's own Bot API server accepts uploads of up to 50 MB, so by default Klai
          - KLAID_TELEGRAM_BOT_TOKEN=${KLAID_TELEGRAM_BOT_TOKEN}
          - KLAID_TELEGRAM_API_ROOT=http://telegram-bot-api:8081
          - KLAID_MAX_FILE_SIZE_MB=500
+       stop_grace_period: 2m
        depends_on:
          - telegram-bot-api
        restart: unless-stopped
