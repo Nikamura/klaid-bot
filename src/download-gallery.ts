@@ -1,14 +1,15 @@
 import { execFile } from "node:child_process";
 import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { childEnv } from "./utils/child-env.ts";
 
 export class GalleryDownloadError extends Error {
-  constructor(
-    public galleryUrl: string,
-    message: string | null,
-  ) {
+  galleryUrl: string;
+
+  constructor(galleryUrl: string, message: string | null) {
     super(message ?? "Failed to download gallery");
     this.name = "GalleryDownloadError";
+    this.galleryUrl = galleryUrl;
   }
 }
 
@@ -37,7 +38,7 @@ export async function downloadGallery(outputDir: string, url: string): Promise<s
     execFile(
       "gallery-dl",
       ["-d", outputDir, "--range", "1-10", "--filesize-max", "10M", url],
-      { timeout: 2 * 60_000 },
+      { timeout: 2 * 60_000, env: childEnv() },
       (error) => {
         if (error) {
           reject(new GalleryDownloadError(url, error.message));

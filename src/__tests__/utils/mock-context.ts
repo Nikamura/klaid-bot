@@ -1,6 +1,6 @@
 import type { Message } from "grammy/types";
-import type { BotContext } from "../../types/bot-context.js";
-import { createMockLogger } from "./mock-logger.js";
+import type { BotContext } from "../../types/bot-context.ts";
+import { createMockLogger } from "./mock-logger.ts";
 
 export interface MockContextOptions {
   chatType?: "private" | "group" | "supergroup" | "channel";

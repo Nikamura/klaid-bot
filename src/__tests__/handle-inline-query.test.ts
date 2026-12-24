@@ -1,3 +1,4 @@
+import "./utils/mock-dns.ts";
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -6,8 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, it, type TestContext } from "node:test";
 import { GrammyError } from "grammy";
-import type { BotContext } from "../types/bot-context.js";
-import { createMockLogger } from "./utils/mock-logger.js";
+import type { BotContext } from "../types/bot-context.ts";
+import { createMockLogger } from "./utils/mock-logger.ts";
 
 const downloadDir = mkdtempSync(join(tmpdir(), "klaid-inline-"));
 process.env.KLAID_TELEGRAM_BOT_TOKEN = "test-token";
@@ -86,7 +87,7 @@ async function setup(t: TestContext, mode: "video" | "gallery" | "failure" | "bl
     t.mock.restoreAll();
     syncBuiltinESMExports();
   });
-  const { handleChosenInlineResult } = await import("../handle-inline-query.js");
+  const { handleChosenInlineResult } = await import("../handle-inline-query.ts");
   return {
     ctx,
     deletions,

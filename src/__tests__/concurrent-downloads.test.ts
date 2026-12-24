@@ -1,3 +1,4 @@
+import "./utils/mock-dns.ts";
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -5,7 +6,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, it } from "node:test";
-import { limitConcurrency } from "../utils/limit-concurrency.js";
+import { limitConcurrency } from "../utils/limit-concurrency.ts";
 
 const downloadDir = mkdtempSync(join(tmpdir(), "klaid-concurrent-"));
 process.env.KLAID_TELEGRAM_BOT_TOKEN = "test-token";
@@ -55,7 +56,7 @@ it("takes new messages while downloading, up to the limit", async (t) => {
     syncBuiltinESMExports();
   });
 
-  const { bot } = await import("../bot.js");
+  const { bot } = await import("../bot.ts");
   const sent: string[] = [];
   bot.botInfo = { id: 1, is_bot: true, first_name: "Klaid", username: "klaid_bot" } as typeof bot.botInfo;
   bot.api.config.use((async (_prev: unknown, method: string) => {

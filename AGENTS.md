@@ -27,7 +27,7 @@ pnpm format
 pnpm test
 
 # Run a single test file
-pnpm tsx --test src/__tests__/bot.test.ts
+node --test src/__tests__/bot.test.ts
 ```
 
 ## Architecture
@@ -38,16 +38,18 @@ pnpm tsx --test src/__tests__/bot.test.ts
 - **Subtitles**: `src/subtitles.ts` - cleans up SRT files and draws them into the video with ffmpeg
 - **Gallery downloading**: `src/download-gallery.ts` - gallery-dl fallback when yt-dlp finds no video
 - **Inline mode**: `src/handle-inline-query.ts` - placeholder result, then the media is edited in
-- **URL discovery**: `src/discover-urls.ts` - extracts URLs from message text using get-urls library
+- **URL discovery**: `src/discover-urls.ts` - extracts URLs from message text
 - **Configuration**: `src/utils/config.ts` - environment variable parsing and validation
 - **Custom context**: `src/types/bot-context.ts` - extends grammY Context with logger and isPrivateChat
 
 ## Key Patterns
 
-- Uses ESM modules (`.js` extensions in imports required)
-- Tests use Node.js built-in test runner (`node:test`)
+- Node runs the TypeScript directly, so imports end in `.ts` and only erasable syntax is allowed (no enums or parameter properties)
+- grammY is the only runtime dependency; prefer a few lines of code over a new package
+- Links come from strangers: check them with `isPublicUrl` before a downloader gets them, and start programs with `childEnv()` so they never see the bot token
+- Tests use Node.js built-in test runner (`node:test`); import `utils/mock-dns.ts` first in tests that download
 - Biome for linting/formatting (120 char line width, spaces for indentation)
-- Winston for logging with child loggers per message
+- `src/utils/logger.ts` for logging, with child loggers per message; it removes the bot token from every line
 - In groups the download status and failure notices are ephemeral messages (only the link's author sees them); this needs the bot to be a chat admin, otherwise failures fall back to a public reply
 - Download handlers run in the background (`inBackground` in `src/bot.ts`), so they must not rely on `bot.catch`; on SIGTERM the bot stops taking updates and exits once running downloads are delivered
 - The author's message is deleted only after the download succeeds; media is sent with the yt-dlp thumbnail as `cover`
@@ -67,4 +69,4 @@ pnpm tsx --test src/__tests__/bot.test.ts
 
 ## Docker
 
-The Dockerfile includes yt-dlp and ffmpeg. Build runs lint and compile before creating the production image.
+The Dockerfile includes yt-dlp, gallery-dl and ffmpeg. The build runs lint and tests; the final image has no build tools or tests and runs as the `node` user. A rebuild fetches new downloaders whenever yt-dlp has a new nightly release.

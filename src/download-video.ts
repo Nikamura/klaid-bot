@@ -3,13 +3,15 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { InputFile, InputMediaBuilder } from "grammy";
 import type { Message } from "grammy/types";
-import { discoverUrls } from "./discover-urls.js";
-import { downloadGallery, GalleryDownloadError } from "./download-gallery.js";
-import { burnSubtitles } from "./subtitles.js";
-import type { BotContext } from "./types/bot-context.js";
-import { config } from "./utils/config.js";
-import { limitConcurrency } from "./utils/limit-concurrency.js";
-import type { logger as globalLogger } from "./utils/logger.js";
+import { discoverUrls } from "./discover-urls.ts";
+import { downloadGallery, GalleryDownloadError } from "./download-gallery.ts";
+import { burnSubtitles } from "./subtitles.ts";
+import type { BotContext } from "./types/bot-context.ts";
+import { childEnv } from "./utils/child-env.ts";
+import { config } from "./utils/config.ts";
+import { limitConcurrency } from "./utils/limit-concurrency.ts";
+import type { Logger } from "./utils/logger.ts";
+import { isPublicUrl } from "./utils/public-url.ts";
 
 const DEFAULT_DOWNLOAD_ERROR_MESSAGE =
   "The source site rejected the download request, or the media is private or unavailable. Please try again later.";
@@ -53,13 +55,14 @@ export function buildYtDlpFormat(maxBytes: number): string {
 }
 
 export class VideoDownloadError extends Error {
-  constructor(
-    public videoUrl: string,
-    message: string | null,
-    public userMessage = DEFAULT_DOWNLOAD_ERROR_MESSAGE,
-  ) {
+  videoUrl: string;
+  userMessage: string;
+
+  constructor(videoUrl: string, message: string | null, userMessage = DEFAULT_DOWNLOAD_ERROR_MESSAGE) {
     super(message ?? "Failed to download video");
     this.name = "VideoDownloadError";
+    this.videoUrl = videoUrl;
+    this.userMessage = userMessage;
   }
 }
 
@@ -118,25 +121,28 @@ export function buildYtDlpDownloadArgs(downloadDir: string, fileName: string, vi
   ];
 }
 
-async function runYtDlp(
-  videoUrl: string,
-  args: string[],
-  options: { maxBuffer?: number; timeout?: number } = {},
-): Promise<string> {
+async function runYtDlp(videoUrl: string, args: string[], options: { timeout: number }): Promise<string> {
+  if (!(await isPublicUrl(videoUrl))) throw new VideoDownloadError(videoUrl, "Link to a private network");
+
   const errors: string[] = [];
   let timedOut = false;
 
   for (const attempt of buildYtDlpRequestAttempts(videoUrl, args)) {
     try {
       return await new Promise<string>((resolve, reject) => {
-        const child = execFile(attempt.executable, attempt.args, options, (error, stdout, stderr) => {
-          if (error) {
-            timedOut = error.killed === true;
-            reject(new Error(timedOut ? "yt-dlp timed out" : stderr.trim() || error.message));
-            return;
-          }
-          resolve(stdout);
-        });
+        const child = execFile(
+          attempt.executable,
+          attempt.args,
+          { ...options, env: childEnv() },
+          (error, stdout, stderr) => {
+            if (error) {
+              timedOut = error.killed === true;
+              reject(new Error(timedOut ? "yt-dlp timed out" : stderr.trim() || error.message));
+              return;
+            }
+            resolve(stdout);
+          },
+        );
         child.stdin?.end();
       });
     } catch (error) {
@@ -310,7 +316,7 @@ async function probeVideo(videoPath: string): Promise<VideoProbe> {
           "json",
           videoPath,
         ],
-        { timeout: 10_000 },
+        { timeout: 10_000, env: childEnv() },
         (error, out) => (error ? reject(error) : resolve(out)),
       );
     });
@@ -347,7 +353,7 @@ async function fitCover(coverPath: string | null, { width, height }: VideoProbe)
       execFile(
         "ffmpeg",
         ["-v", "error", "-i", coverPath, "-vf", crop, "-q:v", "2", "-y", croppedPath],
-        { timeout: 10_000 },
+        { timeout: 10_000, env: childEnv() },
         (error) => (error ? reject(error) : resolve()),
       );
     });
@@ -440,7 +446,7 @@ export type MediaDownload = VideoDownload | GalleryDownload;
 
 /** Downloads one link, waiting first if too many downloads are already running. */
 export async function downloadMedia(
-  logger: typeof globalLogger,
+  logger: Logger,
   url: string,
   index: number,
   metaPromise?: Promise<VideoMeta | null>,
@@ -449,7 +455,7 @@ export async function downloadMedia(
 }
 
 async function downloadMediaNow(
-  logger: typeof globalLogger,
+  logger: Logger,
   url: string,
   index: number,
   metaPromise: Promise<VideoMeta | null> | undefined,
@@ -470,6 +476,8 @@ async function downloadMediaNow(
     return { type: "video", url, videoPath, coverPath, startTimestamp, meta, ...probe };
   } catch (videoErr) {
     if (!(videoErr instanceof VideoDownloadError)) throw videoErr;
+
+    if (!(await isPublicUrl(url))) throw videoErr;
 
     logger.debug("Video download failed, trying gallery download", { url, videoError: videoErr.message });
     const galleryDir = `${config.KLAID_DOWNLOAD_DIR}/gallery-${fileName}`;
@@ -541,7 +549,7 @@ export function formatVideoCaption(
 }
 
 /** Leaves out the given links: the video's title already links to its source. */
-function withoutLinks(logger: typeof globalLogger, text: string, urls: string[]): string {
+function withoutLinks(logger: Logger, text: string, urls: string[]): string {
   return text
     .split(/(\s+)/)
     .filter((part) => !part.trim() || !discoverUrls(logger, part, undefined).some((url) => urls.includes(url)))
@@ -565,7 +573,7 @@ function startChatAction(ctx: BotContext, messageThreadId: number | undefined): 
 export async function downloadMediaFromMessage(
   message: Message,
   text: string,
-  logger: typeof globalLogger,
+  logger: Logger,
   ctx: BotContext,
   whitelist: undefined | string[],
   autoDeleteMessage: boolean,

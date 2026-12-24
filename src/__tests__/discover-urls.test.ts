@@ -1,7 +1,7 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
-import { discoverUrls } from "../discover-urls.js";
-import { createMockLogger } from "./utils/mock-logger.js";
+import { discoverUrls } from "../discover-urls.ts";
+import { createMockLogger } from "./utils/mock-logger.ts";
 
 // Use the mock logger utility
 const mockLogger = createMockLogger();
@@ -55,10 +55,23 @@ describe("discoverUrls", () => {
     assert.deepStrictEqual(result, ["https://example.com"]);
   });
 
-  it("should recognize URLs without protocol", () => {
-    const text = "URL without protocol: example.com";
+  it("should recognize URLs without protocol when a path follows", () => {
+    const text = "See vm.tiktok.com/abc or (www.instagram.com/reel/x/), not e.g. readme.md, 1.5/2 or me@example.com/x";
     const result = discoverUrls(mockLogger, text, undefined);
-    assert.deepStrictEqual(result, ["http://example.com"]);
+    assert.deepStrictEqual(result, ["https://vm.tiktok.com/abc", "https://www.instagram.com/reel/x/"]);
+  });
+
+  it("should leave out the punctuation around a link and tracking parameters", () => {
+    const text =
+      'Look: https://example.com/a, "https://example.com/b". (https://example.com/c)! https://example.com/Film_(2020) https://example.com/d?utm_source=x&v=1';
+    const result = discoverUrls(mockLogger, text, undefined);
+    assert.deepStrictEqual(result, [
+      "https://example.com/a",
+      "https://example.com/b",
+      "https://example.com/c",
+      "https://example.com/Film_(2020)",
+      "https://example.com/d?v=1",
+    ]);
   });
 
   it("should handle multiple URLs of various formats", () => {
@@ -136,7 +149,6 @@ describe("discoverUrls", () => {
   it("should handle malformed or invalid URLs", () => {
     const text = "Invalid URLs: htps:/broken.com and http:/missing-slash.com and example..com";
     const result = discoverUrls(mockLogger, text, undefined);
-    // The get-urls library might handle these differently, so we just check it doesn't crash
-    assert.ok(Array.isArray(result), "Should return an array even with invalid URLs");
+    assert.deepStrictEqual(result, []);
   });
 });

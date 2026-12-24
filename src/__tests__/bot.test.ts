@@ -7,14 +7,14 @@ process.env.KLAID_TELEGRAM_BOT_TOKEN = "test-token";
 describe("bot", () => {
   describe("bot instance", () => {
     it("should export a bot instance", async () => {
-      const { bot } = await import("../bot.js");
+      const { bot } = await import("../bot.ts");
       assert.ok(bot, "Bot should be exported");
       assert.strictEqual(typeof bot.start, "function", "Bot should have start method");
       assert.strictEqual(typeof bot.stop, "function", "Bot should have stop method");
     });
 
     it("should have error handler configured", async () => {
-      const { bot } = await import("../bot.js");
+      const { bot } = await import("../bot.ts");
       // Bot.catch sets up an error handler - verify it exists
       assert.ok(bot.errorHandler, "Bot should have error handler");
     });

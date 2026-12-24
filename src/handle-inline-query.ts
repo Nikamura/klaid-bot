@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { GrammyError, InlineKeyboard, InputFile, InputMediaBuilder } from "grammy";
-import { discoverUrls } from "./discover-urls.js";
+import { discoverUrls } from "./discover-urls.ts";
 import {
   cleanupDownload,
   downloadMedia,
@@ -9,9 +9,9 @@ import {
   formatVideoCaption,
   type MediaDownload,
   VideoDownloadError,
-} from "./download-video.js";
-import type { BotContext } from "./types/bot-context.js";
-import { config } from "./utils/config.js";
+} from "./download-video.ts";
+import type { BotContext } from "./types/bot-context.ts";
+import { config } from "./utils/config.ts";
 
 function sourceLink(url: string, label = url): string {
   return `<a href="${escapeHtml(url)}">${escapeHtml(label)}</a>`;

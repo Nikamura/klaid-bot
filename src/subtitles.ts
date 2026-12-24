@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { childEnv } from "./utils/child-env.ts";
 
 const BURN_TIMEOUT_MS = 10 * 60_000;
 /** YouTube's automatic captions have 10 ms cues between the real ones. */
@@ -84,7 +85,7 @@ export async function burnSubtitles(videoPath: string, subtitlePath: string): Pr
         "-y",
         outputPath,
       ],
-      { timeout: BURN_TIMEOUT_MS },
+      { timeout: BURN_TIMEOUT_MS, env: childEnv() },
       (error) => (error ? reject(error) : resolve()),
     );
   });

@@ -1,9 +1,23 @@
 {
-  "extends": "@tsconfig/node24/tsconfig.json",
   "compilerOptions": {
+    "target": "es2024",
+    "lib": [
+      "es2024"
+    ],
+    "module": "nodenext",
+    "types": [
+      "node"
+    ],
+    "strict": true,
+    "skipLibCheck": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "rewriteRelativeImportExtensions": true,
     "outDir": "dist",
     "rootDir": "src",
     "inlineSourceMap": true
   },
-  "include": ["src"]
+  "include": [
+    "src"
+  ]
 }

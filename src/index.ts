@@ -1,5 +1,5 @@
-import { bot } from "./bot.js";
-import { logger } from "./utils/logger.js";
+import { bot } from "./bot.ts";
+import { logger } from "./utils/logger.ts";
 
 // Stop taking updates; the process exits by itself once the running downloads are delivered.
 for (const signal of ["SIGINT", "SIGTERM"] as const) {

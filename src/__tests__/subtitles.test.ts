@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { cleanSubtitles } from "../subtitles.js";
+import { cleanSubtitles } from "../subtitles.ts";
 
 it("removes the repeated lines of scrolling automatic captions", () => {
   const srt = `1

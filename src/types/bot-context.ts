@@ -1,7 +1,7 @@
 import type { Context } from "grammy";
-import type winston from "winston";
+import type { Logger } from "../utils/logger.ts";
 
 export type BotContext = Context & {
-  logger: winston.Logger;
+  logger: Logger;
   isPrivateChat: boolean;
 };

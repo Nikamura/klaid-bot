@@ -18,7 +18,7 @@ describe("config", () => {
 
   async function importConfig() {
     // Use query string to bust module cache for each test
-    const module = await import(`../utils/config.js?t=${importCounter}`);
+    const module = await import(`../utils/config.ts?t=${importCounter}`);
     return module.config;
   }
 
@@ -29,7 +29,7 @@ describe("config", () => {
       await assert.rejects(
         async () => {
           importCounter++;
-          await import(`../utils/config.js?t=${importCounter}`);
+          await import(`../utils/config.ts?t=${importCounter}`);
         },
         { message: "KLAID_TELEGRAM_BOT_TOKEN is required" },
       );
@@ -72,7 +72,7 @@ describe("config", () => {
 
       await assert.rejects(async () => {
         importCounter++;
-        await import(`../utils/config.js?t=${importCounter}`);
+        await import(`../utils/config.ts?t=${importCounter}`);
       }, /Invalid value: invalid/);
     });
   });

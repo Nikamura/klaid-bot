@@ -1,3 +1,4 @@
+import "./utils/mock-dns.ts";
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -5,7 +6,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, it, type TestContext } from "node:test";
-import { createMockLogger } from "./utils/mock-logger.js";
+import { createMockLogger } from "./utils/mock-logger.ts";
 
 const downloadDir = mkdtempSync(join(tmpdir(), "klaid-subtitles-"));
 process.env.KLAID_TELEGRAM_BOT_TOKEN = "test-token";
@@ -51,7 +52,7 @@ async function download(
     t.mock.restoreAll();
     syncBuiltinESMExports();
   });
-  const { cleanupDownload, downloadMedia } = await import("../download-video.js");
+  const { cleanupDownload, downloadMedia } = await import("../download-video.ts");
   const media = await downloadMedia(createMockLogger(), "https://example.com/video", 0);
   assert.ok(media.type === "video" && existsSync(media.videoPath));
   assert.equal(media.meta?.title, "Test");

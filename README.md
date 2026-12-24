@@ -95,6 +95,17 @@ Telegram's own Bot API server accepts uploads of up to 50 MB, so by default Klai
    curl "https://api.telegram.org/bot<token>/logOut"
    ```
 
+## Security 🔒
+
+Anyone who finds the bot can send it links. It refuses links to private networks, but a website can still redirect there, so run it in its own Docker network. The image runs as an unprivileged user; you can lock it down further in Docker Compose:
+
+```yaml
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+```
+
+Rebuild the image regularly (`docker compose build --pull`): sites change often, and a rebuild fetches the newest yt-dlp.
+
 ## Contributing 🤝
 
 Pull requests are welcome. For major changes, please open an issue first to discuss what you would like to change.

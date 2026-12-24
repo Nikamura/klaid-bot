@@ -1,9 +1,9 @@
 import { Bot } from "grammy";
-import { downloadMediaFromMessage } from "./download-video.js";
-import { handleChosenInlineResult, handleInlineQuery } from "./handle-inline-query.js";
-import type { BotContext } from "./types/bot-context.js";
-import { config } from "./utils/config.js";
-import { logger as globalLogger } from "./utils/logger.js";
+import { downloadMediaFromMessage } from "./download-video.ts";
+import { handleChosenInlineResult, handleInlineQuery } from "./handle-inline-query.ts";
+import type { BotContext } from "./types/bot-context.ts";
+import { config } from "./utils/config.ts";
+import { logger as globalLogger } from "./utils/logger.ts";
 
 const apiRoot = config.KLAID_TELEGRAM_API_ROOT;
 

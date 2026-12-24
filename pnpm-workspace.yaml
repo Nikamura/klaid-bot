@@ -1,8 +1,0 @@
-allowBuilds:
-  esbuild: true
-
-# test-exclude 8.0.0 (via c8) still asks for glob ^13 and minimatch ^10, which carry
-# GHSA advisories fixed only in the next majors. Drop these once test-exclude moves on.
-overrides:
-  test-exclude>glob: ^14.0.2
-  test-exclude>minimatch: ^11.0.1

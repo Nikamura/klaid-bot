@@ -1,3 +1,4 @@
+import "./utils/mock-dns.ts";
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -6,8 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, it, type TestContext } from "node:test";
 import { InputFile } from "grammy";
-import { createMockContext } from "./utils/mock-context.js";
-import { createMockLogger } from "./utils/mock-logger.js";
+import { createMockContext } from "./utils/mock-context.ts";
+import { createMockLogger } from "./utils/mock-logger.ts";
 
 const downloadDir = mkdtempSync(join(tmpdir(), "klaid-status-"));
 process.env.KLAID_TELEGRAM_BOT_TOKEN = "test-token";
@@ -103,7 +104,7 @@ async function setup(
     t.mock.restoreAll();
     syncBuiltinESMExports();
   });
-  const { downloadMediaFromMessage } = await import("../download-video.js");
+  const { downloadMediaFromMessage } = await import("../download-video.ts");
   const run = (autoDelete = true) =>
     downloadMediaFromMessage(message, message.text ?? "", createMockLogger(), ctx, undefined, autoDelete);
   return { covers, ctx, mocks, message, events, edits, videos, deletions, reply, run };
@@ -361,7 +362,7 @@ it("splits more than ten videos into albums Telegram accepts", async (t) => {
 });
 
 it("sends gallery photos in their numbered order", async (t) => {
-  const { downloadGallery } = await import("../download-gallery.js");
+  const { downloadGallery } = await import("../download-gallery.ts");
   await setup(t, "gallery");
   const directory = mkdtempSync(join(tmpdir(), "klaid-order-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
@@ -373,7 +374,7 @@ it("sends gallery photos in their numbered order", async (t) => {
 });
 
 it("keeps the author's comment and drops the link the title already has", async (t) => {
-  const { run, videos } = await setup(t, "video", "look at https://www.example.com/video?utm_source=x <3 this");
+  const { run, videos } = await setup(t, "video", "look at https://example.com/video?utm_source=x <3 this");
   await run();
   assert.match(String((videos[0][1] as VideoOptions).caption), /^@testuser: look at\s+&lt;3 this\n\n<a href=/);
 });
@@ -383,4 +384,11 @@ it("crops the cover to the shape of the video", async (t) => {
   await run();
   assert.deepEqual(covers, ["crop='min(iw,ih*720/1280)':'min(ih,iw*1280/720)'"]);
   assert.deepEqual(readdirSync(downloadDir), []);
+});
+
+it("does not run a downloader for a link into the home network", async (t) => {
+  const { run, events, edits } = await setup(t, "video", "https://nas.private.test/video http://192.168.1.1/video");
+  await run();
+  assert.equal(events.includes("download"), false);
+  assert.match(String(edits[0][3]), /^Couldn't download media/);
 });
