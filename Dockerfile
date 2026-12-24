@@ -7,7 +7,7 @@ ENV DEBIAN_FRONTEND="noninteractive" \
     TERM="xterm"
 
 RUN apt-get update && \
-    apt-get --no-install-recommends install -y curl ca-certificates binutils xz-utils python3 python3-pip python3-venv unzip && \
+    apt-get --no-install-recommends install -y curl ca-certificates binutils xz-utils python3 python3-pip python3-venv unzip fontconfig fonts-dejavu-core && \
     curl -fsSL https://deno.land/install.sh | DENO_INSTALL=/usr/local sh && \
     python3 -m venv /opt/yt-dlp-plain && \
     /opt/yt-dlp-plain/bin/pip install --no-cache-dir -U "yt-dlp[default] @ https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest/download/yt-dlp.tar.gz" && \

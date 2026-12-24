@@ -33,7 +33,7 @@ it("takes new messages while downloading, up to the limit", async (t) => {
   t.mock.method(childProcess, "execFile", (...args: unknown[]) => {
     const flags = args[1] as string[];
     const callback = args.at(-1) as (error: Error | null, stdout: string, stderr: string) => void;
-    if (flags.includes("--dump-json") || args[0] === "ffprobe") {
+    if (!flags.includes("-o") || args[0] === "ffprobe") {
       callback(null, "{}", "");
     } else {
       const output = flags[flags.indexOf("-o") + 1].replace("%(ext)s", "mp4");

@@ -13,6 +13,13 @@ import type { logger as globalLogger } from "./utils/logger.js";
 const DEFAULT_DOWNLOAD_ERROR_MESSAGE =
   "The source site rejected the download request, or the media is private or unavailable. Please try again later.";
 const MAX_VIDEO_BYTES = config.KLAID_MAX_FILE_SIZE_MB * 1024 * 1024;
+/** Stops a stuck download, which would otherwise hold one of the download slots forever. */
+const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
+const SUBTITLES_TIMEOUT_MS = 10 * 60_000;
+const TELEGRAM_MAX_ALBUM_SIZE = 10;
+const VIDEO_META_TEMPLATE = "%(.{title,fulltitle,thumbnail,duration,uploader,channel})j";
+/** A link to a video in a playlist means that video, and a live stream never ends. */
+const SINGLE_VIDEO_ARGS = ["--no-playlist", "--playlist-items", "1", "--match-filters", "!is_live"];
 const limitDownloads = limitConcurrency(config.KLAID_MAX_CONCURRENT_DOWNLOADS);
 const TOO_LARGE_MESSAGE = `The video is unavailable or exceeds the ${config.KLAID_MAX_FILE_SIZE_MB} MB download limit.`;
 
@@ -25,17 +32,19 @@ export function buildYtDlpFormat(maxBytes: number): string {
   // Skips formats known to be too large, but keeps those with no size at all.
   const maybeFits = (bytes: number) => `[filesize<?${bytes}][filesize_approx<?${bytes}]`;
   const sizeFields = ["filesize", "filesize_approx"];
+  // Limiting both sides treats portrait and landscape alike; a height limit alone would shrink portrait videos.
+  const within = (side: number) => `[width<=${side}][height<=${side}]`;
 
   return [
     // Known to fit. The streams are merged, so they share the limit; long videos need a larger share for the audio.
     ...[0.8, 0.5].flatMap((videoShare) =>
       sizeFields.map(
-        (field) => `bv*[height<=1080][${field}<${share(videoShare)}]+ba${maybeFits(share(1 - videoShare))}`,
+        (field) => `bv*${within(1920)}[${field}<${share(videoShare)}]+ba${maybeFits(share(1 - videoShare))}`,
       ),
     ),
-    ...sizeFields.map((field) => `b[height<=1080][${field}<${share(0.95)}]`),
+    ...sizeFields.map((field) => `b${within(1920)}[${field}<${share(0.95)}]`),
     // Size unknown: the downloaded file is checked afterwards.
-    `bv*[height<=720]${maybeFits(share(0.8))}+ba${maybeFits(share(0.5))}`,
+    `bv*${within(1280)}${maybeFits(share(0.8))}+ba${maybeFits(share(0.5))}`,
     `b${maybeFits(share(0.95))}`,
   ].join("/");
 }
@@ -87,12 +96,9 @@ export function buildYtDlpDownloadArgs(downloadDir: string, fileName: string, vi
     "vcodec:h264",
     "--merge-output-format",
     "mp4",
-    "--write-subs",
-    "--write-auto-subs",
-    "--sub-lang",
-    "en",
-    "--convert-subs",
-    "srt",
+    ...(config.KLAID_BURN_SUBTITLES
+      ? ["--write-subs", "--write-auto-subs", "--sub-lang", "en", "--convert-subs", "srt"]
+      : []),
     "--embed-thumbnail",
     // Keep the thumbnail next to the video as well, so it can be uploaded as the Telegram cover.
     "--write-thumbnail",
@@ -103,6 +109,10 @@ export function buildYtDlpDownloadArgs(downloadDir: string, fileName: string, vi
     `${downloadDir}/${fileName}.%(ext)s`,
     "--max-filesize",
     String(MAX_VIDEO_BYTES),
+    ...SINGLE_VIDEO_ARGS,
+    // Prints the title and uploader once the file is ready, which saves a second request to the site.
+    "--print",
+    `after_move:${VIDEO_META_TEMPLATE}`,
     videoUrl,
   ];
 }
@@ -113,13 +123,15 @@ async function runYtDlp(
   options: { maxBuffer?: number; timeout?: number } = {},
 ): Promise<string> {
   const errors: string[] = [];
+  let timedOut = false;
 
   for (const attempt of buildYtDlpRequestAttempts(videoUrl, args)) {
     try {
       return await new Promise<string>((resolve, reject) => {
         const child = execFile(attempt.executable, attempt.args, options, (error, stdout, stderr) => {
           if (error) {
-            reject(new Error(stderr.trim() || error.message));
+            timedOut = error.killed === true;
+            reject(new Error(timedOut ? "yt-dlp timed out" : stderr.trim() || error.message));
             return;
           }
           resolve(stdout);
@@ -128,6 +140,7 @@ async function runYtDlp(
       });
     } catch (error) {
       errors.push(error instanceof Error ? error.message : String(error));
+      if (timedOut) break;
     }
   }
 
@@ -217,7 +230,7 @@ async function burnSubtitles(videoPath: string, subtitlePath: string): Promise<s
         "-y",
         outputPath,
       ],
-      { timeout: 120_000 },
+      { timeout: SUBTITLES_TIMEOUT_MS },
       (error) => {
         if (error) {
           reject(error);
@@ -231,11 +244,20 @@ async function burnSubtitles(videoPath: string, subtitlePath: string): Promise<s
   return outputPath;
 }
 
-async function dowloadVideo(fileName: string, videoUrl: string): Promise<string> {
+interface DownloadedFile {
+  videoPath: string;
+  meta: VideoMeta | null;
+}
+
+async function downloadVideo(fileName: string, videoUrl: string): Promise<DownloadedFile> {
   const downloadDir = config.KLAID_DOWNLOAD_DIR;
+  let meta: VideoMeta | null;
 
   try {
-    await runYtDlp(videoUrl, buildYtDlpDownloadArgs(downloadDir, fileName, videoUrl));
+    const stdout = await runYtDlp(videoUrl, buildYtDlpDownloadArgs(downloadDir, fileName, videoUrl), {
+      timeout: DOWNLOAD_TIMEOUT_MS,
+    });
+    meta = parseVideoMeta(stdout);
   } catch (error) {
     cleanupDownloadFiles(downloadDir, fileName);
     if (error instanceof VideoDownloadError && error.message.includes("Requested format is not available")) {
@@ -257,7 +279,7 @@ async function dowloadVideo(fileName: string, videoUrl: string): Promise<string>
 
   if (!subtitlePath) {
     cleanupSubtitleFiles(downloadDir, fileName);
-    return videoPath;
+    return { videoPath, meta };
   }
 
   try {
@@ -265,7 +287,7 @@ async function dowloadVideo(fileName: string, videoUrl: string): Promise<string>
     if (statSync(burnedVideoPath).size >= MAX_VIDEO_BYTES) throw new Error("Video with subtitles is too large");
     unlinkSync(videoPath);
     cleanupSubtitleFiles(downloadDir, fileName);
-    return burnedVideoPath;
+    return { videoPath: burnedVideoPath, meta };
   } catch {
     // ffmpeg failed or its output is too large — fall back to video without subs
     try {
@@ -274,7 +296,7 @@ async function dowloadVideo(fileName: string, videoUrl: string): Promise<string>
       // may not exist
     }
     cleanupSubtitleFiles(downloadDir, fileName);
-    return videoPath;
+    return { videoPath, meta };
   }
 }
 
@@ -356,13 +378,15 @@ export interface VideoMeta {
 }
 
 export async function fetchVideoMeta(videoUrl: string, timeoutMs = 10_000): Promise<VideoMeta> {
-  const stdout = await runYtDlp(videoUrl, ["--dump-json", "--no-download", videoUrl], {
-    maxBuffer: 1024 * 1024,
+  const stdout = await runYtDlp(videoUrl, [...SINGLE_VIDEO_ARGS, "--print", VIDEO_META_TEMPLATE, videoUrl], {
     timeout: timeoutMs,
   });
+  return parseVideoMeta(stdout) ?? { title: "Video", thumbnail: null, duration: null, uploader: null };
+}
 
+function parseVideoMeta(json: string): VideoMeta | null {
   try {
-    const data = JSON.parse(stdout);
+    const data = JSON.parse(json);
     return {
       title: data.title || data.fulltitle || "Video",
       thumbnail: data.thumbnail || null,
@@ -370,7 +394,7 @@ export async function fetchVideoMeta(videoUrl: string, timeoutMs = 10_000): Prom
       uploader: data.uploader || data.channel || null,
     };
   } catch {
-    return { title: "Video", thumbnail: null, duration: null, uploader: null };
+    return null;
   }
 }
 
@@ -410,22 +434,21 @@ export async function downloadMedia(
   index: number,
   metaPromise?: Promise<VideoMeta | null>,
 ): Promise<MediaDownload> {
-  return await limitDownloads(() =>
-    downloadMediaNow(logger, url, index, metaPromise ?? fetchVideoMeta(url).catch(() => null)),
-  );
+  return await limitDownloads(() => downloadMediaNow(logger, url, index, metaPromise));
 }
 
 async function downloadMediaNow(
   logger: typeof globalLogger,
   url: string,
   index: number,
-  metaPromise: Promise<VideoMeta | null>,
+  metaPromise: Promise<VideoMeta | null> | undefined,
 ): Promise<MediaDownload> {
   const fileName = `${Date.now()}-${index}-${randomUUID()}`;
 
   try {
     logger.debug("Trying video download", { url });
-    const [videoPath, meta] = await Promise.all([dowloadVideo(fileName, url), metaPromise]);
+    const { videoPath, meta: downloadedMeta } = await downloadVideo(fileName, url);
+    const meta = downloadedMeta ?? (await metaPromise) ?? null;
     const probe = await probeVideo(videoPath);
     // `t` is not a start time on every site, so only trust it when it falls inside the known duration.
     const start = parseStartTimestamp(url);
@@ -460,18 +483,6 @@ async function downloadMediaNow(
       throw galleryErr;
     }
   }
-}
-
-export async function downloadVideos(logger: typeof globalLogger, urls: string[]): Promise<{ videoPath: string }[]> {
-  return await Promise.all(
-    urls.map(async (url, index) => {
-      logger.debug("Downloading video", { url });
-      const fileName = `${Date.now()}-${index}-${randomUUID()}`;
-      const videoPath = await dowloadVideo(fileName, url);
-      rmSync(`${config.KLAID_DOWNLOAD_DIR}/${fileName}.jpg`, { force: true });
-      return { videoPath };
-    }),
-  );
 }
 
 function formatDuration(seconds: number): string {
@@ -527,10 +538,6 @@ function startChatAction(ctx: BotContext, messageThreadId: number | undefined): 
   const timer = setInterval(send, 4500);
   timer.unref();
   return () => clearInterval(timer);
-}
-
-async function downloadAllMedia(logger: typeof globalLogger, urls: string[]): Promise<MediaDownload[]> {
-  return await Promise.all(urls.map((url, index) => downloadMedia(logger, url, index)));
 }
 
 export async function downloadMediaFromMessage(
@@ -620,19 +627,23 @@ export async function downloadMediaFromMessage(
 
   const stopChatAction = startChatAction(ctx, message.message_thread_id);
   try {
-    const downloads: MediaDownload[] = await downloadAllMedia(logger, urls).catch(async (err) => {
-      logger.error("Error downloading media", err);
-      if (err instanceof VideoDownloadError) {
-        await reportFailure(`Couldn't download media:\n\n${err.userMessage}`);
-        return [];
-      }
-      await reportFailure("Couldn't download media. Please try again later.");
-      throw err;
+    const results = await Promise.allSettled(urls.map((url, index) => downloadMedia(logger, url, index)));
+    const downloads = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+    const failures = results.flatMap((result, i) => {
+      if (result.status === "fulfilled") return [];
+      logger.error("Error downloading media", result.reason);
+      const reason =
+        result.reason instanceof VideoDownloadError ? result.reason.userMessage : "Please try again later.";
+      return [urls.length > 1 ? `${urls[i]}\n${reason}` : reason];
     });
+    if (failures.length) {
+      await reportFailure(`Couldn't download media:\n\n${failures.join("\n\n")}`.slice(0, 4096));
+    }
 
     if (downloads.length) {
       let authorsMessageDeleted = false;
-      if (autoDeleteMessage) {
+      // With a failed link in it, the author's message stays.
+      if (autoDeleteMessage && !failures.length) {
         await ctx
           .deleteMessage()
           .then(() => {
@@ -666,7 +677,12 @@ export async function downloadMediaFromMessage(
           }),
         ),
       );
-      const batches = [videoMedia, ...galleryMedia].filter((batch) => batch.length);
+      const albums = [videoMedia, ...galleryMedia];
+      const batches = albums.flatMap((album) =>
+        Array.from({ length: Math.ceil(album.length / TELEGRAM_MAX_ALBUM_SIZE) }, (_, i) =>
+          album.slice(i * TELEGRAM_MAX_ALBUM_SIZE, (i + 1) * TELEGRAM_MAX_ALBUM_SIZE),
+        ),
+      );
       const mediaOptions = {
         message_thread_id: message.message_thread_id,
         reply_parameters: authorsMessageDeleted
@@ -697,7 +713,7 @@ export async function downloadMediaFromMessage(
             await ctx.replyWithMediaGroup(batch, mediaOptions);
           }
         }
-        if (ephemeralReceiverId !== undefined && statusMessageId !== undefined) {
+        if (ephemeralReceiverId !== undefined && statusMessageId !== undefined && !failures.length) {
           try {
             await ctx.api.deleteEphemeralMessage(chatId, ephemeralReceiverId, statusMessageId);
           } catch (err) {

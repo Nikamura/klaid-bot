@@ -61,6 +61,7 @@ pnpm tsx --test src/__tests__/bot.test.ts
 - `KLAID_TELEGRAM_API_ROOT` - optional custom Telegram API server
 - `KLAID_MAX_FILE_SIZE_MB` - largest video to send (default: 50, which is also the most Telegram's own server accepts); up to 2000 with `KLAID_TELEGRAM_API_ROOT` set
 - `KLAID_MAX_CONCURRENT_DOWNLOADS` - how many downloads run at once (default: 4); the rest wait their turn
+- `KLAID_BURN_SUBTITLES` - draw English subtitles (also automatic ones) into the video (default: false); this re-encodes it, which is slow
 - `KLAID_STORAGE_CHAT_ID` - optional chat the bot can post in; inline downloads are uploaded there to get a file_id instead of to the user's private chat
 
 ## Docker

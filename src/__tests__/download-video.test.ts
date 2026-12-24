@@ -34,9 +34,23 @@ describe("download-video", () => {
       const { buildYtDlpFormat } = await import("../download-video.js");
       const alternatives = buildYtDlpFormat(1000).split("/");
 
-      assert.strictEqual(alternatives[0], "bv*[height<=1080][filesize<800]+ba[filesize<?199][filesize_approx<?199]");
-      assert.ok(alternatives.some((format) => format.startsWith("bv*[height<=1080][filesize_approx<800]")));
-      for (const format of alternatives) assert.match(format, /^b[^+]*\[filesize/);
+      assert.strictEqual(
+        alternatives[0],
+        "bv*[width<=1920][height<=1920][filesize<800]+ba[filesize<?199][filesize_approx<?199]",
+      );
+      assert.ok(alternatives.some((format) => format.includes("[filesize_approx<800]")));
+      for (const format of alternatives)
+        assert.match(format, /^b[^+]*\[width<=\d+\]\[height<=\d+\][^+]*\[filesize|^b\[filesize/);
+    });
+
+    it("should download one video, not a playlist or a live stream, and leave subtitles out by default", async () => {
+      const { buildYtDlpDownloadArgs } = await import("../download-video.js");
+      const args = buildYtDlpDownloadArgs("/tmp/downloads", "video", "https://example.com/video");
+
+      assert.ok(args.includes("--no-playlist"));
+      assert.strictEqual(args[args.indexOf("--playlist-items") + 1], "1");
+      assert.strictEqual(args[args.indexOf("--match-filters") + 1], "!is_live");
+      assert.ok(!args.includes("--write-subs"));
     });
 
     it("should keep a JPEG thumbnail for the Telegram cover", async () => {

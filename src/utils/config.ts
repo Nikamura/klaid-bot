@@ -14,6 +14,7 @@ interface ConfigSchema {
   KLAID_TELEGRAM_API_ROOT: string;
   KLAID_MAX_FILE_SIZE_MB: number;
   KLAID_MAX_CONCURRENT_DOWNLOADS: number;
+  KLAID_BURN_SUBTITLES: boolean;
   KLAID_TIKTOK_YT_DLP: string;
   KLAID_STORAGE_CHAT_ID: number | undefined;
 }
@@ -47,6 +48,7 @@ class Config {
         process.env.KLAID_TELEGRAM_API_ROOT ? LOCAL_MAX_FILE_SIZE_MB : CLOUD_MAX_FILE_SIZE_MB,
       ),
       KLAID_MAX_CONCURRENT_DOWNLOADS: this.parseConcurrency(process.env.KLAID_MAX_CONCURRENT_DOWNLOADS),
+      KLAID_BURN_SUBTITLES: this.parseBooleanValue(process.env.KLAID_BURN_SUBTITLES, false),
       KLAID_TIKTOK_YT_DLP: process.env.KLAID_TIKTOK_YT_DLP || "yt-dlp",
       KLAID_STORAGE_CHAT_ID: this.parseIntegerValue(process.env.KLAID_STORAGE_CHAT_ID),
     };

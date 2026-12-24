@@ -76,18 +76,20 @@ async function setup(
       callback(new Error("Source rejected download"), "", "Source rejected download");
     } else if (executable === "ffprobe") {
       callback(null, JSON.stringify({ streams: [{ width: 720, height: 1280 }], format: { duration: "600.2" } }), "");
+    } else if (flags.at(-1)?.includes("broken")) {
+      callback(new Error("Source rejected download"), "", "Source rejected download");
     } else if (executable === "gallery-dl") {
       const directory = flags[flags.indexOf("-d") + 1];
       writeFileSync(join(directory, "1.jpg"), "photo");
-      if (mode === "gallery") writeFileSync(join(directory, "2.jpg"), "photo");
+      if (mode === "gallery") for (const n of [10, 2]) writeFileSync(join(directory, `${n}.jpg`), "photo");
       callback(null, "", "");
-    } else if (flags.includes("--dump-json")) {
+    } else if (!flags.includes("-o")) {
       callback(null, JSON.stringify({ title: "Test video", duration: 600 }), "");
     } else {
       const output = flags[flags.indexOf("-o") + 1];
       writeFileSync(output.replace("%(ext)s", "mp4"), "video");
       if (flags.includes("--write-thumbnail")) writeFileSync(output.replace("%(ext)s", "jpg"), "cover");
-      callback(null, "", "");
+      callback(null, JSON.stringify({ title: "Test video", duration: 600 }), "");
     }
     return { stdin: { end() {} } };
   });
@@ -324,4 +326,43 @@ it("shows a chat action while working and stops afterwards", async (t) => {
   const calls = action.mock.callCount();
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(action.mock.callCount(), calls);
+});
+
+it("delivers the links that work and names the one that failed", async (t) => {
+  const { run, events, videos, edits, deletions } = await setup(
+    t,
+    "video",
+    "https://example.com/video https://example.com/broken",
+  );
+  await run();
+  assert.equal(videos.length, 1);
+  assert.match(String(edits[0][3]), /^Couldn't download media:\n\nhttps:\/\/example.com\/broken\n/);
+  // The author's message and the notice both stay, so the failed link is not lost.
+  assert.equal(events.includes("delete"), false);
+  assert.deepEqual(deletions, []);
+  assert.deepEqual(readdirSync(downloadDir), []);
+});
+
+it("splits more than ten videos into albums Telegram accepts", async (t) => {
+  const links = Array.from({ length: 12 }, (_, i) => `https://example.com/${i}`).join(" ");
+  const { run, ctx } = await setup(t, "video", links);
+  const sizes: number[] = [];
+  t.mock.method(ctx, "replyWithMediaGroup", async (media: readonly unknown[]) => {
+    sizes.push(media.length);
+    return [];
+  });
+  await run();
+  assert.deepEqual(sizes, [10, 2]);
+});
+
+it("sends gallery photos in their numbered order", async (t) => {
+  const { downloadGallery } = await import("../download-gallery.js");
+  await setup(t, "gallery");
+  const directory = mkdtempSync(join(tmpdir(), "klaid-order-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const files = await downloadGallery(directory, "https://example.com/gallery");
+  assert.deepEqual(
+    files.map((file) => file.slice(directory.length + 1)),
+    ["1.jpg", "2.jpg", "10.jpg"],
+  );
 });

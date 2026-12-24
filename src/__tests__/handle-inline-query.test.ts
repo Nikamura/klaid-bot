@@ -20,6 +20,7 @@ async function setup(t: TestContext, mode: "video" | "gallery" | "failure" | "bl
   const textEdits: unknown[][] = [];
   const mediaEdits: unknown[][] = [];
   const uploads: unknown[][] = [];
+  const deletions: unknown[][] = [];
   let metaCalls = 0;
   const ctx = {
     logger: createMockLogger(),
@@ -48,7 +49,10 @@ async function setup(t: TestContext, mode: "video" | "gallery" | "failure" | "bl
         uploads.push(args);
         return { message_id: 6, photo: [{ file_id: "photo-id" }] };
       },
-      deleteMessage: async () => true,
+      deleteMessage: async (...args: unknown[]) => {
+        deletions.push(args);
+        return true;
+      },
     },
   } as unknown as BotContext;
   t.mock.method(childProcess, "execFile", (...args: unknown[]) => {
@@ -63,14 +67,14 @@ async function setup(t: TestContext, mode: "video" | "gallery" | "failure" | "bl
       const directory = flags[flags.indexOf("-d") + 1];
       for (const name of ["1.jpg", "2.jpg", "3.jpg"]) writeFileSync(join(directory, name), "photo");
       callback(null, "", "");
-    } else if (flags.includes("--dump-json")) {
+    } else if (!flags.includes("-o")) {
       metaCalls++;
       callback(null, JSON.stringify({ title: "Cats <3 & dogs", uploader: "A&B", duration: 600 }), "");
     } else {
       const output = flags[flags.indexOf("-o") + 1];
       writeFileSync(output.replace("%(ext)s", "mp4"), "video");
       writeFileSync(output.replace("%(ext)s", "jpg"), "cover");
-      callback(null, "", "");
+      callback(null, JSON.stringify({ title: "Cats <3 & dogs", uploader: "A&B", duration: 600 }), "");
     }
     return { stdin: { end() {} } };
   });
@@ -80,7 +84,15 @@ async function setup(t: TestContext, mode: "video" | "gallery" | "failure" | "bl
     syncBuiltinESMExports();
   });
   const { handleChosenInlineResult } = await import("../handle-inline-query.js");
-  return { run: () => handleChosenInlineResult(ctx), textEdits, mediaEdits, uploads, metaCalls: () => metaCalls };
+  return {
+    ctx,
+    deletions,
+    run: () => handleChosenInlineResult(ctx),
+    textEdits,
+    mediaEdits,
+    uploads,
+    metaCalls: () => metaCalls,
+  };
 }
 
 it("replaces the placeholder with the video, an escaped caption and the stored cover", async (t) => {
@@ -142,4 +154,26 @@ it("asks the user to start the bot when it cannot message them", async (t) => {
   assert.match(text, /press Start/);
   assert.equal(options.reply_markup.inline_keyboard[0][0].url, "https://t.me/klaidbot");
   assert.deepEqual(readdirSync(downloadDir), []);
+});
+
+it("removes the temporary upload even if the inline message can no longer be edited", async (t) => {
+  const { run, ctx, deletions } = await setup(t);
+  t.mock.method(ctx.api, "editMessageMediaInline", async () => {
+    throw new Error("Message deleted");
+  });
+  await run();
+  assert.deepEqual(deletions, [[789, 5]]);
+});
+
+it("does not let a slow title update replace the failure notice", async (t) => {
+  const { run, ctx } = await setup(t, "blocked");
+  const applied: string[] = [];
+  t.mock.method(ctx.api, "editMessageTextInline", async (_id: string, text: string) => {
+    if (text.includes("Downloading")) await new Promise((resolve) => setTimeout(resolve, 30));
+    applied.push(text);
+    return true;
+  });
+  await run();
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.match(applied.at(-1) ?? "", /press Start/);
 });

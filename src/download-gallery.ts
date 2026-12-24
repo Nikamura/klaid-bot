@@ -28,18 +28,24 @@ function findImageFiles(dir: string): string[] {
   } catch {
     // Directory may not exist if download failed
   }
-  return files;
+  // The directory order is arbitrary; gallery-dl numbers the files, so "2" has to come before "10".
+  return files.sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
 }
 
 export async function downloadGallery(outputDir: string, url: string): Promise<string[]> {
   await new Promise<void>((resolve, reject) => {
-    execFile("gallery-dl", ["-d", outputDir, "--range", "1-10", "--filesize-max", "10M", url], (error) => {
-      if (error) {
-        reject(new GalleryDownloadError(url, error.message));
-        return;
-      }
-      resolve();
-    });
+    execFile(
+      "gallery-dl",
+      ["-d", outputDir, "--range", "1-10", "--filesize-max", "10M", url],
+      { timeout: 2 * 60_000 },
+      (error) => {
+        if (error) {
+          reject(new GalleryDownloadError(url, error.message));
+          return;
+        }
+        resolve();
+      },
+    );
   });
 
   const files = findImageFiles(outputDir);

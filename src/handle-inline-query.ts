@@ -86,6 +86,9 @@ export async function handleChosenInlineResult(ctx: BotContext) {
     }
   };
   let download: MediaDownload | null = null;
+  let tempMessageId: number | undefined;
+  let finished = false;
+  let titleEdit: Promise<unknown> = Promise.resolve();
 
   try {
     const metaPromise = fetchVideoMeta(url).catch((err) => {
@@ -94,11 +97,11 @@ export async function handleChosenInlineResult(ctx: BotContext) {
     });
     const downloadPromise = downloadMedia(ctx.logger, url, 0, metaPromise);
 
-    // Update message with metadata as soon as it arrives
-    metaPromise.then(async (meta) => {
-      if (!meta) return;
-      try {
-        await ctx.api.editMessageTextInline(
+    // Update message with metadata as soon as it arrives, unless the download is already done.
+    metaPromise.then((meta) => {
+      if (!meta || finished) return;
+      titleEdit = ctx.api
+        .editMessageTextInline(
           inlineMessageId,
           `\u23F3 Downloading media...\n${formatVideoCaption(null, meta, url, true)}`,
           {
@@ -106,13 +109,15 @@ export async function handleChosenInlineResult(ctx: BotContext) {
             link_preview_options: linkPreview,
             reply_markup: new InlineKeyboard().text("\u23F3 Downloading...", "noop"),
           },
-        );
-      } catch {
-        // Edit may fail if media already replaced the message
-      }
+        )
+        .catch(() => {});
     });
 
-    download = await downloadPromise;
+    download = await downloadPromise.finally(async () => {
+      finished = true;
+      // Later edits must not be overtaken by this one, or the message would say "Downloading" forever.
+      await titleEdit;
+    });
 
     if (download.type === "video") {
       const tempMessage = await ctx.api.sendVideo(uploadChatId, new InputFile(download.videoPath), {
@@ -123,6 +128,7 @@ export async function handleChosenInlineResult(ctx: BotContext) {
         supports_streaming: true,
         disable_notification: true,
       });
+      tempMessageId = tempMessage.message_id;
       const fileId = tempMessage.video?.file_id;
 
       if (!fileId) {
@@ -140,14 +146,13 @@ export async function handleChosenInlineResult(ctx: BotContext) {
       await ctx.api.editMessageMediaInline(inlineMessageId, media, {
         reply_markup: { inline_keyboard: [] },
       });
-
-      await ctx.api.deleteMessage(uploadChatId, tempMessage.message_id).catch(() => {});
     } else {
       // An inline message holds a single item, so only the first photo can be shown.
       const firstPhoto = download.filePaths[0];
       const tempMessage = await ctx.api.sendPhoto(uploadChatId, new InputFile(firstPhoto), {
         disable_notification: true,
       });
+      tempMessageId = tempMessage.message_id;
       const fileId = tempMessage.photo?.[tempMessage.photo.length - 1]?.file_id;
 
       if (!fileId) {
@@ -164,8 +169,6 @@ export async function handleChosenInlineResult(ctx: BotContext) {
       await ctx.api.editMessageMediaInline(inlineMessageId, media, {
         reply_markup: { inline_keyboard: [] },
       });
-
-      await ctx.api.deleteMessage(uploadChatId, tempMessage.message_id).catch(() => {});
     }
   } catch (err) {
     ctx.logger.error("Inline download failed", err);
@@ -181,6 +184,7 @@ export async function handleChosenInlineResult(ctx: BotContext) {
       err instanceof VideoDownloadError ? err.userMessage : "Something went wrong. Please try again later.";
     await showFailure(`\u274C Download failed\n${sourceLink(url)}\n\n<i>${escapeHtml(reason)}</i>`);
   } finally {
+    if (tempMessageId !== undefined) await ctx.api.deleteMessage(uploadChatId, tempMessageId).catch(() => {});
     if (download) {
       cleanupDownload(download);
     }
