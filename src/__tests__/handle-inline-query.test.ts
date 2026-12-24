@@ -61,6 +61,9 @@ async function setup(t: TestContext, mode: "video" | "gallery" | "failure" | "bl
     const callback = args.at(-1) as (error: Error | null, stdout: string, stderr: string) => void;
     if (mode === "failure" || (mode === "gallery" && executable !== "gallery-dl")) {
       callback(new Error("ERROR: <html> yt-dlp internals"), "", "ERROR: <html> yt-dlp internals");
+    } else if (executable === "ffmpeg") {
+      writeFileSync(flags.at(-1) ?? "", "cropped cover");
+      callback(null, "", "");
     } else if (executable === "ffprobe") {
       callback(null, JSON.stringify({ streams: [{ width: 720, height: 1280 }], format: { duration: "600" } }), "");
     } else if (executable === "gallery-dl") {

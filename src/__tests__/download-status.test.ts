@@ -23,6 +23,7 @@ async function setup(
   const edits: unknown[][] = [];
   const videos: unknown[][] = [];
   const deletions: unknown[][] = [];
+  const covers: string[] = [];
   const { ctx, mocks } = createMockContext({ messageText });
   const message = ctx.message;
   assert.ok(message);
@@ -74,6 +75,10 @@ async function setup(
     const callback = args.at(-1) as (error: Error | null, stdout: string, stderr: string) => void;
     if (mode === "failure" || ((mode === "gallery" || mode === "photo") && executable !== "gallery-dl")) {
       callback(new Error("Source rejected download"), "", "Source rejected download");
+    } else if (executable === "ffmpeg") {
+      covers.push(flags[flags.indexOf("-vf") + 1]);
+      writeFileSync(flags.at(-1) ?? "", "cropped cover");
+      callback(null, "", "");
     } else if (executable === "ffprobe") {
       callback(null, JSON.stringify({ streams: [{ width: 720, height: 1280 }], format: { duration: "600.2" } }), "");
     } else if (flags.at(-1)?.includes("broken")) {
@@ -101,7 +106,7 @@ async function setup(
   const { downloadMediaFromMessage } = await import("../download-video.js");
   const run = (autoDelete = true) =>
     downloadMediaFromMessage(message, message.text ?? "", createMockLogger(), ctx, undefined, autoDelete);
-  return { ctx, mocks, message, events, edits, videos, deletions, reply, run };
+  return { covers, ctx, mocks, message, events, edits, videos, deletions, reply, run };
 }
 
 type VideoOptions = {
@@ -126,7 +131,7 @@ it("shows the status only to the author and removes it once the video is deliver
   assert.deepEqual(reply.mock.calls[0].arguments[1]?.ephemeral_message_parameters, { receiver_user_id: 789 });
   assert.equal(reply.mock.calls[0].arguments[1]?.disable_notification, true);
   const options = videos[0][1] as VideoOptions;
-  assert.match(String(options.caption), /@testuser: https:\/\/example.com\/video/);
+  assert.equal(options.caption, '@testuser:\n\n<a href="https://example.com/video"><b>Test video</b></a>');
   assert.equal(options.reply_parameters, undefined);
   assert.deepEqual(deletions, [[456, 789, 999]]);
   assert.deepEqual(readdirSync(downloadDir), []);
@@ -365,4 +370,17 @@ it("sends gallery photos in their numbered order", async (t) => {
     files.map((file) => file.slice(directory.length + 1)),
     ["1.jpg", "2.jpg", "10.jpg"],
   );
+});
+
+it("keeps the author's comment and drops the link the title already has", async (t) => {
+  const { run, videos } = await setup(t, "video", "look at https://www.example.com/video?utm_source=x <3 this");
+  await run();
+  assert.match(String((videos[0][1] as VideoOptions).caption), /^@testuser: look at\s+&lt;3 this\n\n<a href=/);
+});
+
+it("crops the cover to the shape of the video", async (t) => {
+  const { run, covers } = await setup(t);
+  await run();
+  assert.deepEqual(covers, ["crop='min(iw,ih*720/1280)':'min(ih,iw*1280/720)'"]);
+  assert.deepEqual(readdirSync(downloadDir), []);
 });

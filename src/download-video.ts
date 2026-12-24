@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { InputFile, InputMediaBuilder } from "grammy";
 import type { Message } from "grammy/types";
 import { discoverUrls } from "./discover-urls.js";
@@ -348,6 +348,30 @@ function findCoverFile(fileName: string): string | null {
 }
 
 /**
+ * Crops the cover to the shape of the video. Sites like YouTube give a portrait video a landscape thumbnail with the
+ * picture in the middle, which Telegram would show as a small strip.
+ */
+async function fitCover(coverPath: string | null, { width, height }: VideoProbe): Promise<void> {
+  if (!coverPath || !width || !height) return;
+  const croppedPath = coverPath.replace(/\.jpg$/, ".cover.jpg");
+  const crop = `crop='min(iw,ih*${width}/${height})':'min(ih,iw*${height}/${width})'`;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      execFile(
+        "ffmpeg",
+        ["-v", "error", "-i", coverPath, "-vf", crop, "-q:v", "2", "-y", croppedPath],
+        { timeout: 10_000 },
+        (error) => (error ? reject(error) : resolve()),
+      );
+    });
+    renameSync(croppedPath, coverPath);
+  } catch {
+    // Keep the original cover.
+    rmSync(croppedPath, { force: true });
+  }
+}
+
+/**
  * Reads the start time a video link points at (`?t=90`, `?t=1m30s`, `?start=90`, `#t=90`), in seconds.
  */
 export function parseStartTimestamp(url: string): number | undefined {
@@ -450,11 +474,13 @@ async function downloadMediaNow(
     const { videoPath, meta: downloadedMeta } = await downloadVideo(fileName, url);
     const meta = downloadedMeta ?? (await metaPromise) ?? null;
     const probe = await probeVideo(videoPath);
+    const coverPath = findCoverFile(fileName);
+    await fitCover(coverPath, probe);
     // `t` is not a start time on every site, so only trust it when it falls inside the known duration.
     const start = parseStartTimestamp(url);
     const duration = probe.duration ?? meta?.duration;
     const startTimestamp = start && duration && start < duration ? start : undefined;
-    return { type: "video", url, videoPath, coverPath: findCoverFile(fileName), startTimestamp, meta, ...probe };
+    return { type: "video", url, videoPath, coverPath, startTimestamp, meta, ...probe };
   } catch (videoErr) {
     if (!(videoErr instanceof VideoDownloadError)) throw videoErr;
 
@@ -525,6 +551,15 @@ export function formatVideoCaption(
   const metaLines = [`<a href="${escapeHtml(url)}">${label}</a>`, escapeHtml(details)].filter(Boolean).join("\n");
   const prefixBudget = TELEGRAM_CAPTION_LIMIT - title.length - details.length - 3;
   return [prefix ? escapeHtml(prefix.slice(0, prefixBudget)) : null, metaLines].filter(Boolean).join("\n\n");
+}
+
+/** Leaves out the given links: the video's title already links to its source. */
+function withoutLinks(logger: typeof globalLogger, text: string, urls: string[]): string {
+  return text
+    .split(/(\s+)/)
+    .filter((part) => !part.trim() || !discoverUrls(logger, part, undefined).some((url) => urls.includes(url)))
+    .join("")
+    .trim();
 }
 
 /** Shows "sending a video…" under the chat title until stopped; Telegram clears the action after five seconds. */
@@ -658,11 +693,18 @@ export async function downloadMediaFromMessage(
       const videos = downloads.filter((d): d is VideoDownload => d.type === "video");
       const galleries = downloads.filter((d): d is GalleryDownload => d.type === "gallery");
 
+      const comment = withoutLinks(
+        logger,
+        text,
+        videos.map((video) => video.url),
+      );
+      const videoCaption = caption && [`${user}:`, comment].filter(Boolean).join(" ");
+
       const videoMedia = videos.map((download, i) =>
         InputMediaBuilder.video(new InputFile(download.videoPath), {
           cover: download.coverPath ? new InputFile(download.coverPath) : undefined,
           start_timestamp: download.startTimestamp,
-          caption: formatVideoCaption(i === 0 ? caption : null, download.meta, download.url),
+          caption: formatVideoCaption(i === 0 ? videoCaption : null, download.meta, download.url),
           parse_mode: "HTML",
           width: download.width,
           height: download.height,
