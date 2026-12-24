@@ -25,9 +25,18 @@ describe("download-video", () => {
       const formatSortIndex = args.indexOf("--format-sort");
       const maxFilesizeIndex = args.indexOf("--max-filesize");
       assert.strictEqual(args[formatSortIndex + 1], "vcodec:h264");
-      assert.strictEqual(args[maxFilesizeIndex + 1], "50M");
+      assert.strictEqual(args[maxFilesizeIndex + 1], String(50 * 1024 * 1024));
       assert.ok(args.includes("--merge-output-format"));
       assert.ok(args.includes("mp4"));
+    });
+
+    it("should check estimated sizes and never pick a format known to be too large", async () => {
+      const { buildYtDlpFormat } = await import("../download-video.js");
+      const alternatives = buildYtDlpFormat(1000).split("/");
+
+      assert.strictEqual(alternatives[0], "bv*[height<=1080][filesize<800]+ba[filesize<?199][filesize_approx<?199]");
+      assert.ok(alternatives.some((format) => format.startsWith("bv*[height<=1080][filesize_approx<800]")));
+      for (const format of alternatives) assert.match(format, /^b[^+]*\[filesize/);
     });
 
     it("should keep a JPEG thumbnail for the Telegram cover", async () => {

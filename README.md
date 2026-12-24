@@ -56,6 +56,42 @@ or
 1. **optional** Set `KLAID_STORAGE_CHAT_ID` to a private channel or group the bot can post in. Inline downloads are uploaded there briefly, so inline mode also works for people who never started the bot.
 1. **optional** Make Bot user an _admin_ in your group chat for request message cleanup and for download status and failure notices that only the person who posted the link can see.
 
+## Videos larger than 50 MB 📦
+
+Telegram's own Bot API server accepts uploads of up to 50 MB, so by default Klaid picks the best quality that fits. To send files of up to 2000 MB, run a [local Bot API server](https://core.telegram.org/bots/api#using-a-local-bot-api-server):
+
+1. Get an `api_id` and `api_hash` from <https://my.telegram.org/apps>.
+
+1. Run the server next to the bot, for example with Docker Compose. Don't publish its port to the internet.
+
+   ```yaml
+   services:
+     telegram-bot-api:
+       image: aiogram/telegram-bot-api:10.4
+       environment:
+         - TELEGRAM_API_ID=${TELEGRAM_API_ID}
+         - TELEGRAM_API_HASH=${TELEGRAM_API_HASH}
+         - TELEGRAM_LOCAL=1
+       volumes:
+         - ./telegram-bot-api-data:/var/lib/telegram-bot-api
+       restart: unless-stopped
+     klaid-bot:
+       build: .
+       environment:
+         - KLAID_TELEGRAM_BOT_TOKEN=${KLAID_TELEGRAM_BOT_TOKEN}
+         - KLAID_TELEGRAM_API_ROOT=http://telegram-bot-api:8081
+         - KLAID_MAX_FILE_SIZE_MB=500
+       depends_on:
+         - telegram-bot-api
+       restart: unless-stopped
+   ```
+
+1. Stop the bot and log it out of Telegram's server once, then start both services. After logging out, the bot can't return to Telegram's server for 10 minutes.
+
+   ```bash
+   curl "https://api.telegram.org/bot<token>/logOut"
+   ```
+
 ## Contributing 🤝
 
 Pull requests are welcome. For major changes, please open an issue first to discuss what you would like to change.

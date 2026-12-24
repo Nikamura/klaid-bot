@@ -10,9 +10,32 @@ import type { logger as globalLogger } from "./utils/logger.js";
 
 const DEFAULT_DOWNLOAD_ERROR_MESSAGE =
   "The source site rejected the download request, or the media is private or unavailable. Please try again later.";
-const TELEGRAM_MAX_VIDEO_BYTES = 50 * 1024 * 1024;
-const YT_DLP_MAX_FILESIZE = "50M";
-const YT_DLP_VIDEO_FORMAT = "bv*[height<=1080][filesize<50M]+ba/bv*[height<=720]+ba/bv*[height<=480]+ba/b";
+const MAX_VIDEO_BYTES = config.KLAID_MAX_FILE_SIZE_MB * 1024 * 1024;
+const TOO_LARGE_MESSAGE = `The video is unavailable or exceeds the ${config.KLAID_MAX_FILE_SIZE_MB} MB download limit.`;
+
+/**
+ * Builds a yt-dlp selector for the best video that fits in `maxBytes`. Many sites (X among them) only give an
+ * estimated size, which yt-dlp keeps in `filesize_approx`, so both fields have to be checked.
+ */
+export function buildYtDlpFormat(maxBytes: number): string {
+  const share = (fraction: number) => Math.floor(maxBytes * fraction);
+  // Skips formats known to be too large, but keeps those with no size at all.
+  const maybeFits = (bytes: number) => `[filesize<?${bytes}][filesize_approx<?${bytes}]`;
+  const sizeFields = ["filesize", "filesize_approx"];
+
+  return [
+    // Known to fit. The streams are merged, so they share the limit; long videos need a larger share for the audio.
+    ...[0.8, 0.5].flatMap((videoShare) =>
+      sizeFields.map(
+        (field) => `bv*[height<=1080][${field}<${share(videoShare)}]+ba${maybeFits(share(1 - videoShare))}`,
+      ),
+    ),
+    ...sizeFields.map((field) => `b[height<=1080][${field}<${share(0.95)}]`),
+    // Size unknown: the downloaded file is checked afterwards.
+    `bv*[height<=720]${maybeFits(share(0.8))}+ba${maybeFits(share(0.5))}`,
+    `b${maybeFits(share(0.95))}`,
+  ].join("/");
+}
 
 export class VideoDownloadError extends Error {
   constructor(
@@ -56,7 +79,7 @@ export function buildYtDlpRequestAttempts(
 export function buildYtDlpDownloadArgs(downloadDir: string, fileName: string, videoUrl: string): string[] {
   return [
     "-f",
-    YT_DLP_VIDEO_FORMAT,
+    buildYtDlpFormat(MAX_VIDEO_BYTES),
     "--format-sort",
     "vcodec:h264",
     "--merge-output-format",
@@ -76,7 +99,7 @@ export function buildYtDlpDownloadArgs(downloadDir: string, fileName: string, vi
     "-o",
     `${downloadDir}/${fileName}.%(ext)s`,
     "--max-filesize",
-    YT_DLP_MAX_FILESIZE,
+    String(MAX_VIDEO_BYTES),
     videoUrl,
   ];
 }
@@ -212,20 +235,19 @@ async function dowloadVideo(fileName: string, videoUrl: string): Promise<string>
     await runYtDlp(videoUrl, buildYtDlpDownloadArgs(downloadDir, fileName, videoUrl));
   } catch (error) {
     cleanupDownloadFiles(downloadDir, fileName);
+    if (error instanceof VideoDownloadError && error.message.includes("Requested format is not available")) {
+      error.userMessage = TOO_LARGE_MESSAGE;
+    }
     throw error;
   }
 
   const videoPath = `${downloadDir}/${fileName}.mp4`;
 
-  if (!existsSync(videoPath) || statSync(videoPath).size >= TELEGRAM_MAX_VIDEO_BYTES) {
+  if (!existsSync(videoPath) || statSync(videoPath).size >= MAX_VIDEO_BYTES) {
     // yt-dlp can exit successfully without a file when --max-filesize rejects it. Also verify the final merged file,
-    // since individually acceptable video and audio streams can exceed Telegram's limit after merging.
+    // since reported sizes can be missing or only estimates.
     cleanupDownloadFiles(downloadDir, fileName);
-    throw new VideoDownloadError(
-      videoUrl,
-      "Video file too large or unavailable",
-      "The video is unavailable or exceeds the 50 MB download limit.",
-    );
+    throw new VideoDownloadError(videoUrl, "Video file too large or unavailable", TOO_LARGE_MESSAGE);
   }
 
   const subtitlePath = findSubtitleFile(downloadDir, fileName);
@@ -237,11 +259,12 @@ async function dowloadVideo(fileName: string, videoUrl: string): Promise<string>
 
   try {
     const burnedVideoPath = await burnSubtitles(videoPath, subtitlePath);
+    if (statSync(burnedVideoPath).size >= MAX_VIDEO_BYTES) throw new Error("Video with subtitles is too large");
     unlinkSync(videoPath);
     cleanupSubtitleFiles(downloadDir, fileName);
     return burnedVideoPath;
   } catch {
-    // ffmpeg failed — fall back to video without subs
+    // ffmpeg failed or its output is too large — fall back to video without subs
     try {
       unlinkSync(videoPath.replace(/\.mp4$/, ".subs.mp4"));
     } catch {

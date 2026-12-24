@@ -135,6 +135,36 @@ describe("config", () => {
     });
   });
 
+  describe("KLAID_MAX_FILE_SIZE_MB", () => {
+    it("should default to Telegram's 50 MB, also with a local Bot API server", async () => {
+      process.env.KLAID_MAX_FILE_SIZE_MB = "";
+      process.env.KLAID_TELEGRAM_API_ROOT = "http://telegram-bot-api:8081";
+      const config = await importConfig();
+      assert.strictEqual(config.KLAID_MAX_FILE_SIZE_MB, 50);
+    });
+
+    it("should allow up to 2000 MB with a local Bot API server", async () => {
+      process.env.KLAID_MAX_FILE_SIZE_MB = "2000";
+      process.env.KLAID_TELEGRAM_API_ROOT = "http://telegram-bot-api:8081";
+      const config = await importConfig();
+      assert.strictEqual(config.KLAID_MAX_FILE_SIZE_MB, 2000);
+    });
+
+    it("should reject more than 50 MB without a local Bot API server", async () => {
+      process.env.KLAID_MAX_FILE_SIZE_MB = "500";
+      process.env.KLAID_TELEGRAM_API_ROOT = "";
+      await assert.rejects(importConfig, /from 1 to 50; larger files need a local Bot API server/);
+    });
+
+    for (const value of ["0", "-1", "1.5", "500MB", "2001"]) {
+      it(`should reject ${value}`, async () => {
+        process.env.KLAID_MAX_FILE_SIZE_MB = value;
+        process.env.KLAID_TELEGRAM_API_ROOT = "http://telegram-bot-api:8081";
+        await assert.rejects(importConfig, /Invalid KLAID_MAX_FILE_SIZE_MB/);
+      });
+    }
+  });
+
   describe("default values", () => {
     it("should use default KLAID_LOG_LEVEL of 'info'", async () => {
       process.env.KLAID_LOG_LEVEL = undefined;
