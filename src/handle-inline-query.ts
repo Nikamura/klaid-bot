@@ -100,7 +100,7 @@ export async function handleChosenInlineResult(ctx: BotContext) {
       try {
         await ctx.api.editMessageTextInline(
           inlineMessageId,
-          `\u23F3 Downloading media...\n${formatVideoCaption(null, meta, url)}`,
+          `\u23F3 Downloading media...\n${formatVideoCaption(null, meta, url, true)}`,
           {
             parse_mode: "HTML",
             link_preview_options: linkPreview,

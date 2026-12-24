@@ -486,14 +486,26 @@ export function escapeHtml(text: string): string {
 
 const TELEGRAM_CAPTION_LIMIT = 1024;
 
+/** Some sites (X among them) title videos "Uploader - text", which would name the uploader twice. */
+function titleWithoutUploader({ title, uploader }: VideoMeta): string {
+  const prefix = `${uploader} - `;
+  return (uploader && title.startsWith(prefix) && title.slice(prefix.length).trim()) || title;
+}
+
 /**
- * Builds an HTML caption: an optional plain-text prefix, then the title linked to the source and the uploader and
- * length. Everything is cut before escaping, so the result stays within Telegram's limit without breaking a tag.
+ * Builds an HTML caption: an optional plain-text prefix, then the title linked to the source and the uploader. The
+ * length is only for messages without the video: Telegram shows it on the video itself, and turns a time in its
+ * caption into a link. Everything is cut before escaping, so the result stays within Telegram's limit without breaking a tag.
  */
-export function formatVideoCaption(prefix: string | null, meta: VideoMeta | null, url: string): string {
-  const title = meta ? meta.title.slice(0, 200) : "Source";
+export function formatVideoCaption(
+  prefix: string | null,
+  meta: VideoMeta | null,
+  url: string,
+  showDuration = false,
+): string {
+  const title = meta ? titleWithoutUploader(meta).slice(0, 200) : "Source";
   const details = meta
-    ? [meta.uploader, meta.duration ? formatDuration(meta.duration) : null]
+    ? [meta.uploader, showDuration && meta.duration ? formatDuration(meta.duration) : null]
         .filter(Boolean)
         .join(" \u2022 ")
         .slice(0, 100)

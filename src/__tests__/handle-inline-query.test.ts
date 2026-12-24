@@ -91,7 +91,7 @@ it("replaces the placeholder with the video, an escaped caption and the stored c
   assert.equal(media.cover, "cover-id");
   assert.equal(
     media.caption,
-    '<a href="https://example.com/video?a=1&amp;b=2"><b>Cats &lt;3 &amp; dogs</b></a>\nA&amp;B \u2022 10:00',
+    '<a href="https://example.com/video?a=1&amp;b=2"><b>Cats &lt;3 &amp; dogs</b></a>\nA&amp;B',
   );
   assert.equal(uploads[0][0], 789);
   assert.deepEqual(

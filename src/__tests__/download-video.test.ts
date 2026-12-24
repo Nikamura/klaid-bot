@@ -87,12 +87,28 @@ describe("download-video", () => {
 
       assert.strictEqual(
         formatVideoCaption("@user: <hi>", meta, "https://example.com/v?a=1&b=2"),
-        '@user: &lt;hi&gt;\n\n<a href="https://example.com/v?a=1&amp;b=2"><b>1 &lt; 2 &amp; &quot;3&quot;</b></a>\nA&amp;B \u2022 1:35',
+        '@user: &lt;hi&gt;\n\n<a href="https://example.com/v?a=1&amp;b=2"><b>1 &lt; 2 &amp; &quot;3&quot;</b></a>\nA&amp;B',
       );
       assert.strictEqual(
         formatVideoCaption(null, null, "https://example.com/v"),
         '<a href="https://example.com/v">Source</a>',
       );
+    });
+
+    it("should show the length only when asked", async () => {
+      const { formatVideoCaption } = await import("../download-video.js");
+
+      assert.match(formatVideoCaption(null, meta, "https://example.com/v", true), /A&amp;B \u2022 1:35$/);
+    });
+
+    it("should not name the uploader twice", async () => {
+      const { formatVideoCaption } = await import("../download-video.js");
+      const caption = (title: string) =>
+        formatVideoCaption(null, { ...meta, title, uploader: "Nic" }, "https://example.com/v");
+
+      assert.match(caption("Nic - Fan made video"), /<b>Fan made video<\/b><\/a>\nNic$/);
+      assert.match(caption("Nic - "), /<b>Nic - <\/b>/);
+      assert.match(caption("Nicer - video"), /<b>Nicer - video<\/b>/);
     });
 
     it("should keep the visible text within the caption limit", async () => {
